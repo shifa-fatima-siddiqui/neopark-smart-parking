@@ -1,0 +1,122 @@
+services:
+  mongo:
+    image: mongo:7
+    container_name: neopark-mongo
+    ports:
+      - "27017:27017"
+    volumes:
+      - mongo_data:/data/db
+
+  redis:
+    image: redis:7-alpine
+    container_name: neopark-redis
+    ports:
+      - "6379:6379"
+
+  auth-service:
+    build: ./services/auth-service
+    container_name: neopark-auth-service
+    ports:
+      - "5001:5001"
+    environment:
+      - PORT=5001
+      - NODE_ENV=development
+      - MONGO_URI=mongodb://mongo:27017/neopark_auth
+      - REDIS_URL=redis://redis:6379
+      - JWT_SECRET=neopark_dev_secret_change_in_prod
+      - JWT_EXPIRES_IN=7d
+      - CLIENT_URL=http://localhost:3000
+    depends_on:
+      - mongo
+      - redis
+
+  parking-service:
+    build: ./services/parking-service
+    container_name: neopark-parking-service
+    ports:
+      - "5002:5002"
+    environment:
+      - PORT=5002
+      - NODE_ENV=development
+      - MONGO_URI=mongodb://mongo:27017/neopark_parking
+      - REDIS_URL=redis://redis:6379
+      - JWT_SECRET=neopark_dev_secret_change_in_prod
+      - INTERNAL_API_KEY=neopark_internal_secret
+      - CLIENT_URL=http://localhost:3000
+    depends_on:
+      - mongo
+      - redis
+
+  booking-service:
+    build: ./services/booking-service
+    container_name: neopark-booking-service
+    ports:
+      - "5003:5003"
+    environment:
+      - PORT=5003
+      - NODE_ENV=development
+      - MONGO_URI=mongodb://mongo:27017/neopark_booking
+      - REDIS_URL=redis://redis:6379
+      - REDIS_HOST=redis
+      - REDIS_PORT=6379
+      - JWT_SECRET=neopark_dev_secret_change_in_prod
+      - PARKING_SERVICE_URL=http://parking-service:5002
+      - INTERNAL_API_KEY=neopark_internal_secret
+      - CLIENT_URL=http://localhost:3000
+    depends_on:
+      - mongo
+      - redis
+      - parking-service
+
+  realtime-service:
+    build: ./services/realtime-service
+    container_name: neopark-realtime-service
+    ports:
+      - "5004:5004"
+    environment:
+      - PORT=5004
+      - NODE_ENV=development
+      - MONGO_URI=mongodb://mongo:27017/neopark_booking
+      - REDIS_URL=redis://redis:6379
+      - REDIS_HOST=redis
+      - REDIS_PORT=6379
+      - PARKING_SERVICE_URL=http://parking-service:5002
+      - INTERNAL_API_KEY=neopark_internal_secret
+      - CLIENT_URL=http://localhost:3000
+    depends_on:
+      - mongo
+      - redis
+      - parking-service
+
+  api-gateway:
+    build: ./services/api-gateway
+    container_name: neopark-api-gateway
+    ports:
+      - "5000:5000"
+    environment:
+      - PORT=5000
+      - NODE_ENV=development
+      - CLIENT_URL=http://localhost:3000
+      - AUTH_SERVICE_URL=http://auth-service:5001
+      - PARKING_SERVICE_URL=http://parking-service:5002
+      - BOOKING_SERVICE_URL=http://booking-service:5003
+      - REALTIME_SERVICE_URL=http://realtime-service:5004
+    depends_on:
+      - auth-service
+      - parking-service
+      - booking-service
+      - realtime-service
+
+  frontend:
+    build: ./frontend
+    container_name: neopark-frontend
+    ports:
+      - "3000:3000"
+    environment:
+      - VITE_API_URL=http://localhost:5000/api
+      - VITE_SOCKET_URL=http://localhost:5000
+    depends_on:
+      - api-gateway
+
+volumes:
+  mongo_data:

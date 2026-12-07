@@ -296,7 +296,7 @@ function RegisterPage({ setPage, setUser }) {
 }
 
 // ─── DASHBOARD ────────────────────────────────────────────────────────────────
-function Dashboard({ setPage, setSelectedParking, liveSlots }) {
+function Dashboard({ setPage, setSelectedParking, liveAvailability }) {
   const [parkings, setParkings] = useState([]);
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState("");
@@ -320,12 +320,12 @@ function Dashboard({ setPage, setSelectedParking, liveSlots }) {
   useEffect(() => { fetchParkings(); }, [fetchParkings]);
 
   useEffect(() => {
-    if (!liveSlots) return;
+    if (!liveAvailability) return;
     setParkings((prev) => prev.map((p) => {
-      const update = liveSlots[p._id];
+      const update = liveAvailability[p._id];
       return update !== undefined ? { ...p, availableSlots: update } : p;
     }));
-  }, [liveSlots]);
+  }, [liveAvailability]);
 
   const handleViewDetails = (parking) => {
     if (!parking?._id) { console.error("No _id on parking:", parking); return; }
@@ -400,7 +400,7 @@ function Dashboard({ setPage, setSelectedParking, liveSlots }) {
 }
 
 // ─── SLOT LAYOUT PAGE ─────────────────────────────────────────────────────────
-function SlotLayoutPage({ selectedParking, setPage, setBookingSlot }) {
+function SlotLayoutPage({ selectedParking, setPage, setBookingSlot, liveSlots }) {
   const [slots, setSlots] = useState([]);
   const [selectedSlot, setSelectedSlot] = useState(null);
   const [filter, setFilter] = useState("all");
@@ -423,6 +423,16 @@ function SlotLayoutPage({ selectedParking, setPage, setBookingSlot }) {
     };
     fetchSlots();
   }, [selectedParking]);
+
+  useEffect(() => {
+    const lotUpdates = liveSlots?.[selectedParking?._id];
+    if (!lotUpdates) return;
+    setSlots((prev) =>
+      prev.map((s) =>
+        lotUpdates[s._id] !== undefined ? { ...s, status: lotUpdates[s._id] } : s
+      )
+    );
+  }, [liveSlots, selectedParking]);
 
   if (!selectedParking) return (
     <div className="min-h-screen flex items-center justify-center" style={{ fontFamily: "'Sora', sans-serif" }}>
@@ -465,7 +475,20 @@ function SlotLayoutPage({ selectedParking, setPage, setBookingSlot }) {
               ))}
             </div>
             <div className="flex gap-2 mb-4 flex-wrap">
-              {["all", "available", "ev", "handicapped"].map((f) => (<button key={f} onClick={() => setFilter(f)} className={`px-4 py-1.5 rounded-full text-xs font-bold transition-all capitalize ${filter === f ? "bg-blue-600 text-white shadow" : "bg-white text-gray-600 border border-gray-200 hover:border-blue-300"}`}>{f === "all" ? "All Slots" : f === "ev" ? "" : f === "handicapped" ? "" : "Available Only"}</button>))}
+              {[
+                { key: "all", label: "All Slots" },
+                { key: "available", label: "Available Only" },
+                { key: "ev", label: "⚡ EV" },
+                { key: "handicap", label: "♿ Handicap" },
+              ].map((f) => (
+                <button
+                  key={f.key}
+                  onClick={() => setFilter(f.key)}
+                  className={`px-4 py-1.5 rounded-full text-xs font-bold transition-all ${filter === f.key ? "bg-blue-600 text-white shadow" : "bg-white text-gray-600 border border-gray-200 hover:border-blue-300"}`}
+                >
+                  {f.label}
+                </button>
+              ))}
             </div>
             <div className="bg-white rounded-2xl border border-gray-100 p-6">
               <div className="flex items-center gap-2 mb-6"><div className="h-px flex-1 bg-gray-200" /><span className="text-xs font-bold text-gray-400 uppercase tracking-widest">Entrance</span><div className="h-px flex-1 bg-gray-200" /></div>
@@ -541,9 +564,14 @@ function BookingConfirmPage({ selectedParking, bookingSlot, setPage }) {
     return diff > 0 ? (diff / (1000 * 60 * 60)).toFixed(1) : null;
   };
 
-  const calcTotal = () => { 
-    const hrs = parseFloat(calcDuration()); 
-    return hrs > 0 ? (hrs * selectedParking.pricePerHour).toFixed(0) : null; 
+  const calcTotal = () => {
+    const hrs = parseFloat(calcDuration());
+    if (!(hrs > 0)) return null;
+    const billedHrs = Math.ceil(hrs);
+    let multiplier = 1;
+    if (bookingSlot?.type === "ev") multiplier = 1.5;
+    if (bookingSlot?.type === "handicap") multiplier = 0.8;
+    return Math.round(billedHrs * selectedParking.pricePerHour * multiplier);
   };
 
   const handleConfirm = async (e) => {
@@ -1204,7 +1232,8 @@ export default function App() {
   const [user, setUser] = useState(null);
   const [selectedParking, setSelectedParking] = useState(null);
   const [bookingSlot, setBookingSlot] = useState(null);
-  const [liveSlots, setLiveSlots] = useState(null);
+  const [liveSlots, setLiveSlots] = useState({});
+  const [liveAvailability, setLiveAvailability] = useState({});
   const socketRef = useRef(null);
 
   useEffect(() => {
@@ -1220,27 +1249,39 @@ export default function App() {
     const token = localStorage.getItem("neopark_token");
     socketRef.current = io(SOCKET_URL, { auth: { token }, transports: ["websocket", "polling"], reconnection: true, reconnectionDelay: 1000, reconnectionAttempts: 5 });
     socketRef.current.on("connect", () => console.log("🔌 Socket connected:", socketRef.current.id));
-    const handleSlotUpdate = ({ parkingId, slotId, status }) => {
-      setLiveSlots((prev) => ({ ...prev, [parkingId]: { ...(prev?.[parkingId] || {}), [slotId]: status } }));
+    const handleSlotUpdate = ({ lotId, slotId, status, availableSlots }) => {
+      if (!lotId || !slotId) return;
+      setLiveSlots((prev) => ({ ...prev, [lotId]: { ...(prev?.[lotId] || {}), [slotId]: status } }));
+      if (availableSlots !== undefined) {
+        setLiveAvailability((prev) => ({ ...prev, [lotId]: availableSlots }));
+      }
     };
-    socketRef.current.on("slotUpdate", handleSlotUpdate);
-    socketRef.current.on("slot:updated", handleSlotUpdate);
-    socketRef.current.on("slot-update", handleSlotUpdate);
+    const handleLotAvailability = ({ lotId, availableSlots }) => {
+      if (lotId && availableSlots !== undefined) {
+        setLiveAvailability((prev) => ({ ...prev, [lotId]: availableSlots }));
+      }
+    };
+    socketRef.current.on("slot:update", handleSlotUpdate);
+    socketRef.current.on("lot:availability", handleLotAvailability);
     socketRef.current.on("disconnect", () => console.log("🔌 Socket disconnected"));
     return () => { socketRef.current?.disconnect(); };
   }, [user]);
 
   useEffect(() => {
-    if (page === "slots" && selectedParking && socketRef.current?.connected) {
-      socketRef.current.emit("join:parking", selectedParking._id);
-      socketRef.current.emit("joinParkingRoom", selectedParking._id);
+    if (page === "slots" && selectedParking?._id && socketRef.current?.connected) {
+      socketRef.current.emit("join:lot", { lotId: selectedParking._id });
     }
-    return () => { if (selectedParking && socketRef.current?.connected) socketRef.current.emit("leave:parking", selectedParking._id); };
+    return () => {
+      if (selectedParking?._id && socketRef.current?.connected) {
+        socketRef.current.emit("leave:lot", { lotId: selectedParking._id });
+      }
+    };
   }, [page, selectedParking]);
 
   useEffect(() => { if (user && (page === "login" || page === "register")) setPage("dashboard"); }, [user]);
 
-  const handleLogout = () => {
+  const handleLogout = async () => {
+    try { await api.post("/auth/logout"); } catch {}
     socketRef.current?.disconnect();
     localStorage.removeItem("neopark_token");
     localStorage.removeItem("neopark_user");
@@ -1252,13 +1293,13 @@ export default function App() {
       case "landing":   return <LandingPage setPage={setPage} />;
       case "login":     return <LoginPage setPage={setPage} setUser={setUser} />;
       case "register":  return <RegisterPage setPage={setPage} setUser={setUser} />;
-      case "dashboard": return <Dashboard setPage={setPage} setSelectedParking={setSelectedParking} liveSlots={liveSlots} />;
-      case "slots":     return <SlotLayoutPage selectedParking={selectedParking} setPage={setPage} setBookingSlot={setBookingSlot} />;
+      case "dashboard": return <Dashboard setPage={setPage} setSelectedParking={setSelectedParking} liveAvailability={liveAvailability} />;
+      case "slots":     return <SlotLayoutPage selectedParking={selectedParking} setPage={setPage} setBookingSlot={setBookingSlot} liveSlots={liveSlots} />;
       case "confirm":   return <BookingConfirmPage selectedParking={selectedParking} bookingSlot={bookingSlot} setPage={setPage} />;
       case "bookings":  return <BookingHistoryPage setPage={setPage} />;
       case "history":   return <BookingHistoryPage setPage={setPage} />;
       case "profile":   return <ProfilePage user={user} setUser={setUser} />;
-      case "admin":     return user?.role === "admin" ? <AdminDashboard /> : <Dashboard setPage={setPage} setSelectedParking={setSelectedParking} liveSlots={liveSlots} />;
+      case "admin":     return user?.role === "admin" ? <AdminDashboard /> : <Dashboard setPage={setPage} setSelectedParking={setSelectedParking} liveAvailability={liveAvailability} />;
       default:          return <LandingPage setPage={setPage} />;
     }
   };

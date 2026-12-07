@@ -1,13 +1,9 @@
 import axios from "axios";
 
-// Points to your API Gateway.
-// In development the Vite proxy forwards /api/* → http://localhost:5000
-// so VITE_API_URL can just be "" (empty) and the browser uses the proxy.
-// In production set VITE_API_URL=https://your-gateway-domain.com/api
-const BASE = "http://localhost:5000/api";
+const BASE = import.meta.env.VITE_API_URL || "http://localhost:5000/api";
 
 const api = axios.create({
-  baseURL: "http://localhost:5000/api",
+  baseURL: BASE,
   headers: { "Content-Type": "application/json" },
   timeout: 15000,
 });
@@ -29,7 +25,7 @@ api.interceptors.response.use(
     if (error.response?.status === 401) {
       localStorage.removeItem("neopark_token");
       localStorage.removeItem("neopark_user");
-      window.location.href = "/";   // redirect to landing
+      window.location.href = "/";
     }
     return Promise.reject(error);
   }
