@@ -141,6 +141,14 @@ Run against local Redis (`SET NX PX 5000` + Lua atomic `GET`/`DEL`):
 - **50 Concurrent Requests -> 1 Slot:** `1 winner, 49 rejected` in **24.31 ms** (`p50: 20.70 ms`, `p95: 21.81 ms`)
 - **100 Lock + Lua Release Cycles:** `min: 0.51 ms` | `avg: 0.86 ms` | `p95: 1.35 ms` | `max: 6.94 ms`
 
+### Measured Full-Stack HTTP Performance (`scripts/benchmark.js` via Docker Compose)
+
+Run against the 8-container Docker Compose stack (`http://localhost:5000/api`):
+- `GET /api/health` (50/50 OK): `p50: 2.44 ms` | `p95: 3.54 ms` | `avg: 4.27 ms`
+- `GET /api/parking` (50/50 OK): `p50: 13.00 ms` | `p95: 17.32 ms` | `avg: 13.73 ms`
+- `POST /api/bookings` (20/20 OK): `p50: 50.98 ms` | `p95: 57.28 ms` | `avg: 56.34 ms`
+- **Container Startup:** `mongo`/`redis` (`0.3s`), backend microservices (`1.7s–2.0s`), `frontend` (`2.1s`)
+
 ### Full-Stack HTTP Benchmark & Seed (`docker compose up` required)
 
 ```bash
