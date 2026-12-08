@@ -120,6 +120,35 @@ cd frontend && npm install && npm run dev
 
 ---
 
+## 🧪 Tests & Benchmarks
+
+### Automated Unit & Concurrency Tests (Node.js Built-in Test Runner)
+
+```bash
+node --test tests/*.test.js
+```
+
+- **15 tests across 4 suites** (15 passed, 0 failed):
+  - `tests/pricing.test.js` — Dynamic pricing multipliers (`regular` 1x, `ev` 1.5x, `handicap` 0.8x) and `Math.ceil` duration rounding
+  - `tests/redisLock.test.js` — Distributed lock mutual exclusion (20-way race), Lua ownership check, and TTL auto-expiry
+  - `tests/bookingConcurrency.test.js` — 20 concurrent `createBooking` calls for 1 slot (1 succeeds, 19 rejected with `409`), overlap & validation guards
+  - `tests/authBlacklist.test.js` — JWT verification, expired token handling, and Redis `blacklist:jti:*` revocation
+
+### Measured Redis Lock Performance (`scripts/redis-lock-benchmark.js`)
+
+Run against local Redis (`SET NX PX 5000` + Lua atomic `GET`/`DEL`):
+- **50 Concurrent Requests -> 1 Slot:** `1 winner, 49 rejected` in **24.31 ms** (`p50: 20.70 ms`, `p95: 21.81 ms`)
+- **100 Lock + Lua Release Cycles:** `min: 0.51 ms` | `avg: 0.86 ms` | `p95: 1.35 ms` | `max: 6.94 ms`
+
+### Full-Stack HTTP Benchmark & Seed (`docker compose up` required)
+
+```bash
+node scripts/seed.js
+node scripts/benchmark.js
+```
+
+---
+
 ## 📁 Project Structure
 
 ```text
@@ -127,6 +156,8 @@ neopark-smart-parking-system/
 ├── docker-compose.yml
 ├── README.md
 ├── frontend/                  # React + Vite + Tailwind CSS client
+├── scripts/                   # Seed & HTTP/Redis benchmark scripts
+├── tests/                     # Node.js unit & concurrency test suites
 └── services/
     ├── api-gateway/           # Express HTTP & WebSocket reverse proxy
     ├── auth-service/          # Auth, JWT, Redis blacklist, user profiles

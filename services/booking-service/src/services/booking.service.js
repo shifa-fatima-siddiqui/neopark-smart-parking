@@ -4,14 +4,7 @@ const { acquireLock, releaseLock } = require("../utils/redisLock");
 const { bookingQueue, JOB_TYPES } = require("../queues/booking.queue");
 const { getSlotWithLot, updateSlotStatus } = require("../utils/parkingClient");
 const { publishSlotUpdate } = require("../utils/eventPublisher");
-
-const calculateAmount = (start, end, baseRate, slotType) => {
-  const durationHrs = Math.ceil((end - start) / (1000 * 60 * 60));
-  let multiplier = 1;
-  if (slotType === "ev") multiplier = 1.5;
-  if (slotType === "handicap") multiplier = 0.8;
-  return durationHrs * baseRate * multiplier;
-};
+const { calculateAmount } = require("../utils/pricing");
 
 const hasOverlappingBooking = async (slotId, startTime, endTime) => {
   const conflict = await Booking.findOne({
