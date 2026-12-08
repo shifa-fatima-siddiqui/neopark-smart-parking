@@ -38,6 +38,10 @@ const bookingSchema = new mongoose.Schema(
       },
       default: "active",
     },
+    confirmed: {
+      type: Boolean,
+      default: false,
+    },
     amount: {
       type: Number,
       required: [true, "Amount is required"],

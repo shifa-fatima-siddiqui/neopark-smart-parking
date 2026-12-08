@@ -47,6 +47,10 @@ const releaseBookingSlot = async (booking, targetStatus) => {
 const handleAutoCancel = async ({ bookingId }) => {
   const booking = await Booking.findById(bookingId);
   if (!booking) return;
+  if (booking.confirmed) {
+    console.log(`[Worker] AUTO_CANCEL — booking ${booking._id} is already confirmed, skipping.`);
+    return;
+  }
   await releaseBookingSlot(booking, "cancelled");
 };
 

@@ -1,10 +1,14 @@
 const mongoose = require("mongoose");
 const Booking = require("../models/Booking");
+const redisClient = require("../config/redis");
 const { acquireLock, releaseLock } = require("../utils/redisLock");
 const { bookingQueue, JOB_TYPES } = require("../queues/booking.queue");
 const { getSlotWithLot, updateSlotStatus } = require("../utils/parkingClient");
 const { publishSlotUpdate } = require("../utils/eventPublisher");
 const { calculateAmount } = require("../utils/pricing");
+
+const IDEMPOTENCY_TTL_SEC = Number(process.env.IDEMPOTENCY_TTL_SEC) || 86400; // 24 hours
+const AUTO_CANCEL_DELAY_MS = Number(process.env.AUTO_CANCEL_DELAY_MS) || 15 * 60 * 1000; // 15 minutes
 
 const hasOverlappingBooking = async (slotId, startTime, endTime) => {
   const conflict = await Booking.findOne({
@@ -30,8 +34,19 @@ const formatBookingResponse = (b) => ({
     : b.userId,
 });
 
-const createBooking = async (bookingData, requestingUser) => {
-  const { slotId, startTime, endTime, vehicleNumber } = bookingData;
+const createBooking = async (bookingData, requestingUser, idempotencyKey = null) => {
+  const idemKey = idempotencyKey
+    ? `idempotency:booking:${requestingUser.id}:${idempotencyKey}`
+    : null;
+
+  if (idemKey) {
+    const cached = await redisClient.get(idemKey);
+    if (cached) {
+      return { booking: JSON.parse(cached), replayed: true };
+    }
+  }
+
+  const { slotId, startTime, endTime, vehicleNumber, confirmed } = bookingData;
 
   if (!mongoose.Types.ObjectId.isValid(slotId)) {
     throw Object.assign(new Error("Invalid slot ID."), { statusCode: 400 });
@@ -67,6 +82,13 @@ const createBooking = async (bookingData, requestingUser) => {
   }
 
   try {
+    if (idemKey) {
+      const cachedInsideLock = await redisClient.get(idemKey);
+      if (cachedInsideLock) {
+        return { booking: JSON.parse(cachedInsideLock), replayed: true };
+      }
+    }
+
     const isConflict = await hasOverlappingBooking(slotId, start, end);
     if (isConflict) {
       throw Object.assign(new Error("Slot already booked for this time."), { statusCode: 409 });
@@ -83,6 +105,7 @@ const createBooking = async (bookingData, requestingUser) => {
       vehicleNumber: vehicleNumber || "UNKNOWN",
       amount,
       status: "active",
+      confirmed: Boolean(confirmed),
       slotDetails: {
         slotNumber: slot.slotNumber,
         type: slot.type,
@@ -126,10 +149,63 @@ const createBooking = async (bookingData, requestingUser) => {
       )
       .catch((err) => console.warn(`[Queue] Expiry job failed: ${err.message}`));
 
-    return formatBookingResponse(booking.toObject());
+    if (!booking.confirmed) {
+      const cancelDelayMs = Math.min(AUTO_CANCEL_DELAY_MS, delayMs);
+      bookingQueue
+        .add(
+          {
+            type: JOB_TYPES.AUTO_CANCEL,
+            data: { bookingId: booking._id.toString() },
+          },
+          { delay: cancelDelayMs, jobId: `cancel-${booking._id}` }
+        )
+        .catch((err) => console.warn(`[Queue] Auto-cancel job failed: ${err.message}`));
+    }
+
+    const formatted = formatBookingResponse(booking.toObject());
+    if (idemKey) {
+      await redisClient
+        .setex(idemKey, IDEMPOTENCY_TTL_SEC, JSON.stringify(formatted))
+        .catch((err) => console.warn(`[Idempotency] Cache write failed: ${err.message}`));
+    }
+
+    return { booking: formatted, replayed: false };
   } finally {
     await releaseLock(lockKey, lockValue);
   }
+};
+
+const confirmBooking = async (bookingId, requestingUser) => {
+  if (!mongoose.Types.ObjectId.isValid(bookingId)) {
+    throw Object.assign(new Error("Invalid booking ID."), { statusCode: 400 });
+  }
+
+  const booking = await Booking.findById(bookingId);
+  if (!booking) {
+    throw Object.assign(new Error("Booking not found."), { statusCode: 404 });
+  }
+
+  const isOwner = booking.userId.toString() === requestingUser.id;
+  const isAdmin = requestingUser.role === "admin";
+  if (!isOwner && !isAdmin) {
+    throw Object.assign(new Error("Access denied."), { statusCode: 403 });
+  }
+
+  if (booking.status !== "active") {
+    throw Object.assign(new Error("Only active bookings can be confirmed."), { statusCode: 400 });
+  }
+
+  booking.confirmed = true;
+  await booking.save();
+
+  try {
+    const cancelJob = await bookingQueue.getJob(`cancel-${booking._id}`);
+    if (cancelJob) await cancelJob.remove();
+  } catch (err) {
+    console.warn(`[Queue] Failed to remove auto-cancel job: ${err.message}`);
+  }
+
+  return formatBookingResponse(booking.toObject());
 };
 
 const getUserBookings = async (userId, query = {}) => {
@@ -252,6 +328,7 @@ const getAllBookings = async (query = {}) => {
 
 module.exports = {
   createBooking,
+  confirmBooking,
   getUserBookings,
   cancelBooking,
   getAllBookings,

@@ -85,7 +85,8 @@ Frontend (React 18 + Vite :3000)
 ### Bookings (`/api/bookings`)
 - `GET /api/bookings/my` — Get logged-in user's bookings *(Protected)*
 - `GET /api/bookings` — Get all bookings *(Admin)*
-- `POST /api/bookings` — Create a new booking with distributed slot lock *(Protected)*
+- `POST /api/bookings` — Create a new booking with distributed slot lock & optional `Idempotency-Key` header (24h Redis TTL) *(Protected)*
+- `PUT /api/bookings/:id/confirm` — Confirm an active booking and cancel its pending `AUTO_CANCEL` job *(Protected)*
 - `PUT /api/bookings/:id/cancel` — Cancel a booking *(Protected)*
 
 ---
@@ -128,10 +129,10 @@ cd frontend && npm install && npm run dev
 node --test tests/*.test.js
 ```
 
-- **15 tests across 4 suites** (15 passed, 0 failed):
+- **17 tests across 4 suites** (17 passed, 0 failed):
   - `tests/pricing.test.js` — Dynamic pricing multipliers (`regular` 1x, `ev` 1.5x, `handicap` 0.8x) and `Math.ceil` duration rounding
   - `tests/redisLock.test.js` — Distributed lock mutual exclusion (20-way race), Lua ownership check, and TTL auto-expiry
-  - `tests/bookingConcurrency.test.js` — 20 concurrent `createBooking` calls for 1 slot (1 succeeds, 19 rejected with `409`), overlap & validation guards
+  - `tests/bookingConcurrency.test.js` — 20 concurrent `createBooking` calls for 1 slot (1 succeeds, 19 rejected with `409`), `Idempotency-Key` replay, `AUTO_CANCEL` enqueue/cancel on confirm, overlap & validation guards
   - `tests/authBlacklist.test.js` — JWT verification, expired token handling, and Redis `blacklist:jti:*` revocation
 
 ### Measured Redis Lock Performance (`scripts/redis-lock-benchmark.js`)

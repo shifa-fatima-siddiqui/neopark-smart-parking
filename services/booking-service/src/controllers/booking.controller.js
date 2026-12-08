@@ -3,8 +3,24 @@ const { sendSuccess } = require("../utils/apiResponse");
 
 const createBooking = async (req, res, next) => {
   try {
-    const booking = await bookingService.createBooking(req.body, req.user);
-    return sendSuccess(res, "Booking created successfully.", booking, 201);
+    const idempotencyKey = req.get("Idempotency-Key");
+    const result = await bookingService.createBooking(req.body, req.user, idempotencyKey);
+    const statusCode = result.replayed ? 200 : 201;
+    return sendSuccess(
+      res,
+      result.replayed ? "Booking already created (idempotent replay)." : "Booking created successfully.",
+      result.booking,
+      statusCode
+    );
+  } catch (error) {
+    next(error);
+  }
+};
+
+const confirmBooking = async (req, res, next) => {
+  try {
+    const booking = await bookingService.confirmBooking(req.params.id, req.user);
+    return sendSuccess(res, "Booking confirmed.", booking);
   } catch (error) {
     next(error);
   }
@@ -52,6 +68,7 @@ const getAllBookings = async (req, res, next) => {
 
 module.exports = {
   createBooking,
+  confirmBooking,
   getUserBookings,
   cancelBooking,
   getAllBookings,

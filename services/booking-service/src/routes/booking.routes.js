@@ -9,6 +9,7 @@ router.use(authMiddleware);
 router.get("/my", bookingController.getUserBookings);
 router.get("/", roleMiddleware("admin"), bookingController.getAllBookings);
 router.post("/", bookingController.createBooking);
+router.put("/:id/confirm", bookingController.confirmBooking);
 router.put("/:id/cancel", bookingController.cancelBooking);
 
 module.exports = router;

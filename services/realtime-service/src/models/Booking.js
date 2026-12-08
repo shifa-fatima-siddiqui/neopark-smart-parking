@@ -13,6 +13,7 @@ const bookingSchema = new mongoose.Schema(
       enum: ["active", "completed", "cancelled"],
       default: "active",
     },
+    confirmed: { type: Boolean, default: false },
     amount: { type: Number, required: true },
     slotDetails: new mongoose.Schema(
       {
